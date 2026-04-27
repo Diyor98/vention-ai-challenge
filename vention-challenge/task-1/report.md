@@ -1,47 +1,47 @@
 # Task 1 — Leaderboard Replica with Test Data
 
-## Goal
+## How I approached the task
 
-Recreate the visible structure of an internal SharePoint leaderboard page as a standalone, openable HTML file, while replacing every piece of personal information (names, photos, job titles, departments, scores, activity entries) with fully fabricated test data. The deliverable must render correctly without any build step or local server.
+I treated the brief as two distinct problems: **capturing the layout** (which I needed to be faithful) and **handling the data** (which had to be fully anonymized). Rather than reverse-engineer the SharePoint page by hand, I drove the work through Claude in Cowork mode with a browser tool attached, so Claude could read the live page in my logged-in Chrome session and produce a static replica directly into my workspace folder.
 
-## Approach in one line
+## Workflow and prompts I used
 
-Treat the original page as a *layout reference only*, capture its visual contract via the browser, then rebuild a clean static replica with a synthetic data layer — no original strings, images, or markup carried over.
+I had the original leaderboard already open in a Chrome tab. My first prompt to Claude was essentially:
 
-## Tools used
+> "I have a tab open in Chrome with this URL: `…/CompanyLeaderBoard.aspx`. Create an exact copy of the website with no personal information — names, images, departments, etc. — replace them with test data. Put the result in the `task-1` folder."
 
-The work happened across two tool surfaces:
+That single instruction kicked off the bulk of the work. Claude attached to my browser, navigated to the page, took screenshots of the collapsed and expanded states, read the rendered DOM to understand the component hierarchy (top bar → breadcrumb → leaderboard panel → filter row → podium → ranked list with expandable activity tables), pulled out the relevant computed styles (font stack, panel background, accent colors), and then authored a four-file replica (`index.html`, `styles.css`, `data.js`, `app.js`) into `task-1/`.
 
-**Browser automation** (Claude in Chrome). I attached to the user's existing Chrome session, opened the SharePoint page, and used `javascript_tool` and `computer.screenshot` to read the rendered DOM, extract computed styles (font stack, panel background, accent colors), and capture screenshots of both the collapsed and expanded card states. I deliberately did *not* save or inspect the source HTML beyond the structural cues needed to understand the component hierarchy (top bar → breadcrumb → leaderboard panel → filters → podium → ranked list with expandable activity tables).
+I reviewed the result, then refined in two follow-up prompts.
 
-**File tools + a Linux sandbox** (`Read`, `Write`, `Edit`, `bash`). Used to author the replica, run `node --check` for syntax validation on the generated JS, validate the HTML for unclosed tags via Python's `html.parser`, and run a small Node.js generator script that produced the fixture deterministically.
+The first follow-up was **"fill it with test data."** The initial fixture had ~30 rows, which made the page feel under-populated relative to the original. I wanted a realistically dense list. Claude responded by writing a small deterministic generator (`generate-data.mjs`) using a Mulberry32 PRNG with a fixed seed, then ran it to produce a 220-row fixture with a sensible distribution across years, quarters, and categories. I asked for a generator rather than hand-typed rows specifically because I wanted reproducibility — same seed should always produce the same data, and row count should be a one-line change.
+
+The second follow-up was **"make it so the test data always displays without running any scripts."** I wanted the deliverable to be truly portable — open the file, see the page. Claude inlined the CSS, the fixture, and the runtime into a single `index.html` and removed the now-redundant separate files. Trade-off accepted: the file is larger (~240 KB), but there are zero external dependencies, no relative paths, no MIME quirks under `file://`, and no build step.
+
+## Tools and techniques
+
+**Claude Cowork mode with browser automation.** This is what made the layout-capture step practical. Without browser access, I'd have had to copy DOM/screenshots manually; with it, Claude could read the page directly and translate visual structure into clean markup.
+
+**Direct file access.** Claude wrote files into the connected `vention-challenge/` folder, so I could review the output in my editor between prompts rather than copy-pasting from chat.
+
+**Iterative refinement through short prompts.** I deliberately kept each prompt focused on one outcome (build it / scale the data / make it self-contained) rather than front-loading every requirement, so the intermediate states were reviewable and I could catch issues early.
+
+**Deterministic generation for the fixture.** I asked for a seeded RNG specifically so the test data would be reproducible across runs. The generator script was discarded once the fixture was inlined into the final HTML, but the approach is documented in the report so the data could be regenerated at any volume if needed.
 
 ## How I handled data replacement
 
-The key rule I held myself to: **nothing identifiable from the original page survives in the output**. That includes obvious things (names, faces, departments) but also less obvious leakage vectors:
+The rule I imposed: **nothing identifiable from the original page can survive in the output**. I reviewed the result against that rule explicitly.
 
-The category set (`Education`, `Public Speaking`, `University Partnership`) and the visual scaffolding (filter row, podium with gold/silver/bronze tiers, expandable activity rows) are domain-generic — they describe a class of leaderboard pattern, not the specific organization. I kept those because the user asked for a faithful copy of the layout.
+For *names*, I asked for a generic given-name × surname pool with collision avoidance, so no real employee's name could appear by accident. For *avatars*, I refused photos outright — including stock images — and specified inline SVG with the person's initials over a per-seed gradient. That eliminates PII risk entirely and avoids any image hosting requirement. For *job titles*, a generic engineering/QA/HR/marketing catalog. For *department codes*, a plausible-looking pattern (`DEPT.<prefix>.<group>[.<suffix>]`) that mirrors the *shape* of the originals without reusing any specific code from the source page.
 
-Names are drawn from a pool of 80 common given names and 65 common surnames combined randomly with collision avoidance — no overlap with the original employee list. Job titles come from a generic engineering/HR/marketing role catalog. Department codes follow a plausible-looking pattern (`DEPT.<prefix>.<group>[.<suffix>]`) that mirrors the *shape* of the originals without copying any specific code.
+For *scores, dates, and activity entries*, the generator synthesizes everything: scores loosely correlate with category counts so the leaderboard ranking still looks realistic, activity dates are constrained to each row's assigned quarter so the filters behave sensibly, and activity titles use a small set of generic templates.
 
-Avatars are not stock photos or scraped images. They are inline SVG with the person's initials over a per-seed gradient. The seed lives on the record so the same row gets the same color across re-renders. This sidesteps both PII concerns and any image hosting requirements.
+I deliberately *kept* the visual scaffolding — the three category icons, the filter set, the podium with gold/silver/bronze tiers, the expandable activity table. Those describe a class of leaderboard pattern rather than the specific organization, and the brief asked for a faithful layout copy. I also replaced the corporate branding strip at the top with a generic placeholder ("acme / Workspace") so the wordmark wouldn't carry over.
 
-Scores, year/quarter assignments, category counts, and activity entries are all synthesized inside a deterministic generator. I used a Mulberry32 PRNG seeded with a fixed integer (42) so the fixture is byte-identical across runs, which matters if a reviewer wants to reproduce what they saw.
+## What I'd do differently next time
 
-## Architecture choices and why
-
-**Single-file output.** Originally the code split into `index.html`, `styles.css`, `data.js`, `app.js`, and a generator. Once the data was right I inlined the CSS, the fixture, and the runtime logic into one HTML file. Trade-off: the file is larger (~240 KB), but the deliverable now satisfies the "open it and it works" contract with zero ceremony — no relative paths, no MIME issues with `file://`, no need to serve it.
-
-**Filter pipeline as a single pure function.** The three dropdowns plus the search box all funnel into one `applyFilters → sort → render` pass. With 220 rows this is essentially free, and it removes a class of bugs where the podium and the list could drift out of sync after a state change. If row count grew into the thousands I'd swap the list rendering for a keyed diff or a virtualized list, but that's premature for a fixture.
-
-**Deterministic generator over hand-typed rows.** Hand-typing 220 rows is tedious, error-prone, and produces an opaque artifact. A seedable generator means the data is reproducible, the volume is a one-line change (`TOTAL_ROWS`), and the synthetic-ness is honest and auditable. The generator script was removed from the final deliverable since the fixture is now baked into the HTML, but the approach is documented here so it can be reintroduced if the data ever needs to be regenerated at scale.
-
-## What I'd do differently in a production setting
-
-I'd separate the fixture and the runtime back into discrete modules and bring the generator under a real test harness. The single-file form is a deliverable convenience, not an architecture I'd ship.
-
-I'd also formalize the record schema as a TypeScript interface (`LeaderboardEntry`) and have the generator emit JSON validated against it, so the fixture and the renderer can't disagree on field shape. For this task that overhead wasn't worth it.
+I'd consider keeping the modular four-file source in addition to the single-file deliverable, and formalize the record shape as a TypeScript interface (`LeaderboardEntry`) so the fixture and the renderer can't disagree on field shape. For a single-shot deliverable that overhead wasn't worth it, but in a production setting it would be.
 
 ## Files
 
-`task-1/index.html` — single self-contained file. CSS, fixture (220 rows, seed 42), and render/filter logic all inlined. Open in any modern browser.
+`task-1/index.html` — single self-contained file. CSS, 220-row fixture (seed 42), and render/filter logic all inlined. Open in any modern browser.
